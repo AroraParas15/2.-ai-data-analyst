@@ -1,15 +1,28 @@
 import streamlit as st
+import pandas as pd
+from modules.data_loader import load_csv
+
 st.title("Ai Data Analyst")
 st.write("Upload your CSV file and ask questions about your data.")
 st.subheader("Upload your dataset in csv format")
 uploaded_file = st.file_uploader("Upload CSV", type=["csv"])
 
 
-import pandas as pd
+
 if uploaded_file is not None:
-    df = pd.read_csv(uploaded_file)
+    df, error = load_csv(uploaded_file)
+
+    if error:
+        st.error(error)
+        st.stop()
+
     st.subheader("Dataset Preview") # Dataset Preview
-    st.dataframe(df)
+    PREVIEW_ROWS = 10
+    st.caption(f"Showing first {min(PREVIEW_ROWS, len(df))} of {len(df)} rows")
+    st.dataframe(
+    df.head(PREVIEW_ROWS),
+    use_container_width=True
+    )
 
     st.subheader("Dataset Overview") # Dataset Overview
     col1,col2 = st.columns(2)
@@ -27,21 +40,27 @@ if uploaded_file is not None:
 
     numerical_cols = df.select_dtypes(include="number").columns
     categorical_cols = df.select_dtypes(include=["object", "category"]).columns
+    datetime_cols = df.select_dtypes(include="datetime").columns
+    boolean_cols = df.select_dtypes(include="bool").columns
 
-    col1, col2 = st.columns(2)
+    col1, col2, col3, col4 = st.columns(4)
 
-    col1.metric("Numerical Columns", len(numerical_cols))
-    col2.metric("Categorical Columns", len(categorical_cols))
+    col1.metric("Numerical", len(numerical_cols))
+    col2.metric("Categorical", len(categorical_cols))
+    col3.metric("Datetime", len(datetime_cols))
+    col4.metric("Boolean", len(boolean_cols))
 
     column_info = pd.DataFrame({
-        "Column Name": df.columns,
-        "Data Type": df.dtypes.astype(str).values,
-        "Category": [
-            "Numerical" if col in numerical_cols else "Categorical"
-            for col in df.columns
-        ],
-        "Missing Values": df.isnull().sum().values,
-        "Missing (%)": (df.isnull().mean() * 100).round(2).values
+    "Column Name": df.columns,
+    "Data Type": df.dtypes.astype(str).values,
+    "Category": [
+        "Numerical" if col in numerical_cols
+        else "Categorical" if col in categorical_cols
+        else "Datetime" if col in datetime_cols
+        else "Boolean" if col in boolean_cols
+        else "Other"
+        for col in df.columns
+    ]
     })
 
     st.dataframe(column_info, use_container_width=True)
