@@ -16,18 +16,39 @@ if uploaded_file is not None:
     col1.metric("Number of Rows", df.shape[0])
     col2.metric("Number of Columns", df.shape[1])
 
+ 
 
-    st.write("Data Types of Columns:")
-    st.write(df.dtypes)
-    st.subheader("Missing value Analysis:")
-    missing_values = df.isnull().sum()
-    missing_percentage = df.isnull().mean() * 100
+    # Automated EDA
+    st.subheader("Statistical Summary")
+    st.dataframe(df.describe(), use_container_width=True)
 
-    missing_summary = pd.DataFrame({
-        "Missing Values": missing_values,
-        "Missing Percentage (%)": missing_percentage
+    # Column Information
+    st.subheader("Column Information")
+
+    numerical_cols = df.select_dtypes(include="number").columns
+    categorical_cols = df.select_dtypes(include=["object", "category"]).columns
+
+    col1, col2 = st.columns(2)
+
+    col1.metric("Numerical Columns", len(numerical_cols))
+    col2.metric("Categorical Columns", len(categorical_cols))
+
+    column_info = pd.DataFrame({
+        "Column Name": df.columns,
+        "Data Type": df.dtypes.astype(str).values,
+        "Category": [
+            "Numerical" if col in numerical_cols else "Categorical"
+            for col in df.columns
+        ],
+        "Missing Values": df.isnull().sum().values,
+        "Missing (%)": (df.isnull().mean() * 100).round(2).values
     })
 
-    st.dataframe(missing_summary)
+    st.dataframe(column_info, use_container_width=True)
 
-   
+    # Data Quality Insights
+
+    st.subheader("Data Quality Insights")
+    col1, col2 = st.columns(2)
+    col1.metric("Duplicate Records: ", df.duplicated().sum())
+    col2.metric("Completely Empty Columns: ", df.isnull().all().sum())
