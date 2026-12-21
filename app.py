@@ -6,6 +6,8 @@ from modules.visualization import (plot_numerical_distributions,plot_categorical
 from modules.eda import calculate_correlation
 from modules.visualization import plot_correlation_heatmap
 from modules.insights import generate_automated_insights
+from modules.llm import (ask_gemini, get_dataset_metadata, validate_instruction)
+from modules.query_engine import execute_instruction
 
 
 
@@ -79,7 +81,9 @@ if uploaded_file is not None:
     col1.metric("Duplicate Records: ", df.duplicated().sum())
     col2.metric("Completely Empty Columns: ", df.isnull().all().sum())
 
-    # Histograph
+    
+# ---------------- NUMERICAL DISTRIBUTIONS ----------------
+
     st.subheader("Numerical Distributions")
 
     numerical_cols = get_numerical_columns(df)
@@ -88,14 +92,17 @@ if uploaded_file is not None:
         selected_cols = st.multiselect(
             "Select numerical columns to visualise",
             options=numerical_cols,
-            default=numerical_cols[:1]
+            default=[]
         )
 
-        plot_numerical_distributions(df, selected_cols)
+        if selected_cols:
+            plot_numerical_distributions(df, selected_cols)
 
     else:
         st.info("No numerical columns found in this dataset.")
 
+
+    # ---------------- CATEGORICAL DISTRIBUTIONS ----------------
 
     st.subheader("Categorical Distributions")
 
@@ -105,38 +112,47 @@ if uploaded_file is not None:
 
         selected_cols = st.multiselect(
             "Select categorical columns to visualise",
-            options=categorical_cols
+            options=categorical_cols,
+            default=[]
         )
 
-        top_n = st.selectbox(
-            "Number of categories to display",
-            options=[5, 10, 15, 20],
-            index=1
-        )
-
-        for col in selected_cols:
-
-            distribution_data = get_categorical_distribution_data(
-                df,
-                col,
-                top_n
+        if selected_cols:
+            top_n = st.selectbox(
+                "Number of categories to display",
+                options=[5, 10, 15, 20],
+                index=1
             )
 
-            plot_categorical_distribution(distribution_data, col)
+            for col in selected_cols:
+
+                distribution_data = get_categorical_distribution_data(
+                    df,
+                    col,
+                    top_n
+                )
+
+                plot_categorical_distribution(distribution_data, col)
 
     else:
         st.info("No suitable categorical columns found in this dataset.")
 
 
-    # Correlation Analysis
+    # ---------------- CORRELATION ANALYSIS ----------------
+
     st.subheader("Correlation Analysis")
 
-    correlation_matrix = calculate_correlation(df)
+    show_correlation = st.checkbox("Show correlation heatmap")
 
-    if correlation_matrix is not None:
-        plot_correlation_heatmap(correlation_matrix)
-    else:
-        st.info("At least two numerical columns are required ")
+    if show_correlation:
+
+        correlation_matrix = calculate_correlation(df)
+
+        if correlation_matrix is not None:
+            plot_correlation_heatmap(correlation_matrix)
+
+        else:
+            st.info("At least two numerical columns are required.")
+
 
 
 
@@ -214,3 +230,59 @@ if uploaded_file is not None:
 
         st.success("No significant issues or patterns detected in this dataset.")
 
+
+# ---------------- AI DATA ANALYST ----------------
+
+    st.header("Ask Your Data")
+
+    st.write("Ask questions about your uploaded dataset ")
+
+    with st.form("data_analysis_form"):
+        user_question = st.text_input(
+            "Ask a question about your dataset",
+            placeholder="Example: What is the average sales?"
+        )
+
+        submit_question = st.form_submit_button("Analyse")
+
+    if submit_question:
+
+        if not user_question.strip():
+            st.warning("Please enter a question.")
+
+        else:
+            with st.spinner("Analysing your question..."):
+
+                metadata = get_dataset_metadata(df)
+
+                response, api_error = ask_gemini(
+                    user_question,
+                    metadata
+                )
+
+                if api_error:
+                    st.error(api_error)
+
+                else:
+                    is_valid, instruction, validation_error = (
+                        validate_instruction(response, df)
+                    )
+
+                    if not is_valid:
+                        st.error(validation_error)
+
+                    else:
+                        try:
+                            result = execute_instruction(df,instruction)
+
+                            st.subheader("Analysis Result")
+                            st.write(f"**Your question:** {user_question}")
+                            st.write(f"**Operation:** {instruction['operation']}")
+                            st.write(f"**Column:** {instruction['column']}")
+                            st.metric("Result", result)
+
+                        except Exception:
+                            st.error(
+                                "Unable to complete this calculation. "
+                                "Please try another question."
+                            )
