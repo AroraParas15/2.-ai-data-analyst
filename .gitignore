@@ -1,6 +1,7 @@
 # Virtual environment
 env/
 venv/
+test_gemini.py
 
 # Python cache
 __pycache__/

@@ -1,12 +1,36 @@
+
 import streamlit as st
 import pandas as pd
+
 from modules.data_loader import load_csv
-from modules.eda import (get_numerical_columns,get_categorical_columns,get_categorical_distribution_data,detect_categorical_anomalies,detect_numerical_outliers,analyse_boolean_distribution,detect_datetime_anomalies)
-from modules.visualization import (plot_numerical_distributions,plot_categorical_distribution)
-from modules.eda import calculate_correlation
-from modules.visualization import plot_correlation_heatmap
+
+from modules.eda import (
+    get_numerical_columns,
+    get_categorical_columns,
+    get_categorical_distribution_data,
+    detect_categorical_anomalies,
+    detect_numerical_outliers,
+    analyse_boolean_distribution,
+    detect_datetime_anomalies,
+    calculate_correlation
+)
+
+from modules.visualization import (
+    plot_numerical_distributions,
+    plot_categorical_distribution,
+    plot_correlation_heatmap,
+    build_chart,get_chart_data
+)
+
 from modules.insights import generate_automated_insights
-from modules.llm import (ask_gemini, get_dataset_metadata, validate_instruction)
+
+from modules.llm import (
+    ask_gemini,
+    get_dataset_metadata,
+    validate_instruction,
+    explain_result,serialize_result
+)
+
 from modules.query_engine import execute_instruction
 
 
@@ -96,7 +120,11 @@ if uploaded_file is not None:
         )
 
         if selected_cols:
-            plot_numerical_distributions(df, selected_cols)
+
+            figures = plot_numerical_distributions(df, selected_cols)
+
+            for i, fig in enumerate(figures):
+                st.plotly_chart(fig,use_container_width=True,key=f"numerical_distribution_{i}")
 
     else:
         st.info("No numerical columns found in this dataset.")
@@ -131,7 +159,14 @@ if uploaded_file is not None:
                     top_n
                 )
 
-                plot_categorical_distribution(distribution_data, col)
+
+                fig = plot_categorical_distribution(distribution_data, col)
+
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True,
+                    key=f"categorical_distribution_{col}"
+                )
 
     else:
         st.info("No suitable categorical columns found in this dataset.")
@@ -148,7 +183,16 @@ if uploaded_file is not None:
         correlation_matrix = calculate_correlation(df)
 
         if correlation_matrix is not None:
-            plot_correlation_heatmap(correlation_matrix)
+            fig = plot_correlation_heatmap(correlation_matrix)
+            if fig is not None:
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True,
+                    key="correlation_heatmap"
+                )
+
+            else:
+                st.info("At least two numerical columns are required.")
 
         else:
             st.info("At least two numerical columns are required.")
@@ -231,58 +275,236 @@ if uploaded_file is not None:
         st.success("No significant issues or patterns detected in this dataset.")
 
 
+    
 # ---------------- AI DATA ANALYST ----------------
 
-    st.header("Ask Your Data")
+   
+    
 
-    st.write("Ask questions about your uploaded dataset ")
+st.header("Ask Your Data")
+st.write("Explore your dataset using natural language.")
 
-    with st.form("data_analysis_form"):
-        user_question = st.text_input(
-            "Ask a question about your dataset",
-            placeholder="Example: What is the average sales?"
-        )
+with st.form("data_analysis_form"):
+    user_question = st.text_input(
+        "Ask a question about your dataset",
+        placeholder="Example: Show the top 5 products by sales"
+    )
 
-        submit_question = st.form_submit_button("Analyse")
+    submit_question = st.form_submit_button("Analyse")
 
-    if submit_question:
 
-        if not user_question.strip():
-            st.warning("Please enter a question.")
+# Execute a new question
 
-        else:
-            with st.spinner("Analysing your question..."):
+# Execute a new question
+if submit_question:
 
-                metadata = get_dataset_metadata(df)
+    if not user_question.strip():
+        st.warning("Please enter a question.")
 
-                response, api_error = ask_gemini(
-                    user_question,
-                    metadata
+    else:
+        # Clear previous results and explanations
+        st.session_state.pop("analysis_result", None)
+        st.session_state.pop("analysis_figure", None)
+        st.session_state.pop("analysis_chart_data", None)
+        st.session_state.pop("analysis_explanation", None)
+
+        with st.spinner("Analysing your question..."):
+
+            metadata = get_dataset_metadata(df)
+
+            response, api_error = ask_gemini(
+                user_question,
+                metadata
+            )
+
+            if api_error:
+                st.error(api_error)
+
+            else:
+                is_valid, instruction, validation_error = (
+                    validate_instruction(response, df)
                 )
 
-                if api_error:
-                    st.error(api_error)
+                if not is_valid:
+                    st.error(validation_error)
 
                 else:
-                    is_valid, instruction, validation_error = (
-                        validate_instruction(response, df)
+                    try:
+                        operation = instruction["operation"]
+
+                        st.session_state["analysis_question"] = user_question
+                        st.session_state["analysis_operation"] = operation
+
+                        # ---------------- CHART GENERATION ----------------
+
+                        if operation == "chart":
+
+                            fig, chart_error = build_chart(
+                                df,
+                                instruction
+                            )
+
+                            if chart_error:
+                                st.error(chart_error)
+
+                            else:
+                                st.session_state["analysis_figure"] = fig
+
+                                # Extract actual plotted data
+                                chart_data = get_chart_data(fig)
+
+                                st.session_state["analysis_chart_data"] = chart_data
+
+                                # Automatically generate explanation
+                                if chart_data is None or chart_data.empty:
+                                    st.warning(
+                                        "Chart generated, but data is unavailable for explanation."
+                                    )
+
+                                else:
+                                    payload, serialization_error = serialize_result(
+                                        chart_data
+                                    )
+
+                                    if serialization_error:
+                                        st.warning(serialization_error)
+
+                                    else:
+                                        explanation, explanation_error = explain_result(
+                                            user_question,
+                                            payload
+                                        )
+
+                                        if explanation_error:
+                                            st.warning(
+                                                f"Chart generated, but explanation failed: {explanation_error}"
+                                            )
+
+                                        else:
+                                            st.session_state["analysis_explanation"] = explanation
+
+                        # ---------------- OTHER ANALYTICAL OPERATIONS ----------------
+
+                        else:
+
+                            result = execute_instruction(
+                                df,
+                                instruction
+                            )
+
+                            st.session_state["analysis_result"] = result
+
+                    except Exception:
+                        st.error(
+                            "Unable to complete this analysis. "
+                            "Please try another question."
+                        )
+
+
+# ---------------- DISPLAY STORED RESULTS ----------------
+
+    if (
+        "analysis_result" in st.session_state
+        or "analysis_figure" in st.session_state
+    ):
+
+        st.divider()
+        st.subheader("Analysis Result")
+
+        st.caption(
+            f"Question: {st.session_state['analysis_question']}"
+        )
+
+        operation = st.session_state["analysis_operation"]
+
+        # ---------------- DISPLAY CHART ----------------
+
+        if "analysis_figure" in st.session_state:
+
+            st.plotly_chart(
+                st.session_state["analysis_figure"],
+                use_container_width=True
+            )
+
+        # ---------------- DISPLAY NORMAL RESULTS ----------------
+
+        else:
+
+            result = st.session_state["analysis_result"]
+
+            if operation in ["filter", "sort"]:
+
+                if result.empty:
+                    st.info("No matching records found.")
+
+                else:
+                    metric_label = (
+                        "Matching Records"
+                        if operation == "filter"
+                        else "Records Displayed"
                     )
 
-                    if not is_valid:
-                        st.error(validation_error)
+                    st.metric(metric_label, len(result))
 
-                    else:
-                        try:
-                            result = execute_instruction(df,instruction)
+                    st.dataframe(
+                        result,
+                        use_container_width=True,
+                        hide_index=True
+                    )
 
-                            st.subheader("Analysis Result")
-                            st.write(f"**Your question:** {user_question}")
-                            st.write(f"**Operation:** {instruction['operation']}")
-                            st.write(f"**Column:** {instruction['column']}")
-                            st.metric("Result", result)
+            elif isinstance(result, pd.Series):
 
-                        except Exception:
-                            st.error(
-                                "Unable to complete this calculation. "
-                                "Please try another question."
+                result_df = result.rename(
+                    "Result"
+                ).reset_index()
+
+                st.dataframe(
+                    result_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            else:
+                st.metric("Result", result)
+
+            # Explain normal analytical results
+            if not (
+                isinstance(result, pd.DataFrame) and result.empty
+            ):
+
+                if st.button(
+                    "Explain this result",
+                    key="explain_result_button"
+                ):
+
+                    with st.spinner("Generating explanation..."):
+
+                        payload, serialization_error = serialize_result(
+                            result
+                        )
+
+                        if serialization_error:
+                            st.warning(serialization_error)
+
+                        else:
+                            explanation, explanation_error = explain_result(
+                                st.session_state["analysis_question"],
+                                payload
                             )
+
+                            if explanation_error:
+                                st.warning(explanation_error)
+
+                            else:
+                                st.session_state["analysis_explanation"] = explanation
+
+        # ---------------- DISPLAY AI EXPLANATION ----------------
+
+        if "analysis_explanation" in st.session_state:
+
+            st.divider()
+            st.subheader("AI Insights")
+
+            st.markdown(
+                st.session_state["analysis_explanation"]
+            )

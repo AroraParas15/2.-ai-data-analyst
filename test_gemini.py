@@ -5,7 +5,7 @@ from modules.query_engine import execute_instruction
 
 data = {
     "Product": ["Laptop", "Mobile", "Tablet"],
-    "Category": ["Electronics", "Electronics", "Electronics"],
+    "Category": ["Electronics", "Android", "Electronics"],
     "Sales": [75000, 25000, 30000],
     "Quantity": [2, 5, 3]
 }
@@ -14,9 +14,13 @@ df = pd.DataFrame(data)
 
 metadata = get_dataset_metadata(df)
 
-prompt = "What is the average sales?"
-
+prompt = "What is the maximum sales for each category?"
 response, api_error = ask_gemini(prompt, metadata)
+
+response, error = ask_gemini(prompt, metadata)
+
+
+
 
 if api_error:
     print("Error:", api_error)
