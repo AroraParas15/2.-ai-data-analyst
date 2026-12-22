@@ -795,3 +795,104 @@ Explain the result according to the system rules.
 
     except Exception:
         return None, "Unable to generate an explanation."
+
+
+
+
+def explain_ml_results(ml_results):
+
+    try:
+        selection = ml_results["selection_result"]
+        evaluation = ml_results["evaluation_result"]
+        target_info = ml_results["target_validation"]
+
+        if not evaluation.get("evaluation_results"):
+            return None, "No model evaluation results are available."
+
+        if not selection.get("beats_baseline"):
+            selected_model = None
+        else:
+            selected_model = selection.get("best_model_name")
+
+        # Prepare evaluation metrics
+        model_metrics = {}
+
+        for model_name, result in evaluation["evaluation_results"].items():
+            model_metrics[model_name] = result.get("metrics", {})
+
+        # Prepare feature importance
+        importance = ml_results.get("feature_importance")
+
+        if (
+            importance is not None
+            and not importance.empty
+        ):
+            feature_importance = (
+                importance.head(10)
+                .to_dict(orient="records")
+            )
+        else:
+            feature_importance = None
+
+        # Prepare verified summary
+        ml_summary = {
+            "target_column": target_info["target_column"],
+            "task_type": target_info["task_type"],
+            "valid_rows": target_info["valid_rows"],
+            "model_metrics": model_metrics,
+            "selected_model": selected_model,
+            "baseline_score": selection.get("baseline_score"),
+            "best_score": selection.get("best_score"),
+            "selection_metric": selection.get("selection_metric"),
+            "improvement": selection.get("improvement"),
+            "beats_baseline": selection.get("beats_baseline", False),
+            "feature_importance": feature_importance,
+            "warnings": target_info.get("warnings", []),
+            "training_errors": ml_results.get(
+                "training_result", {}
+            ).get("training_errors", {}),
+            "evaluation_errors": evaluation.get(
+                "evaluation_errors", {}
+            )
+        }
+
+        question = """
+        Explain these machine learning results in simple,
+        professional language.
+
+        STRICT RULES:
+
+        1. Use only the supplied information.
+        2. Do not invent metrics, units, feature meanings,
+           business context or model results.
+        3. Do not perform new calculations.
+        4. Clearly distinguish classification and regression metrics.
+        5. Explain the selected model's performance relative
+           to the baseline.
+        6. If beats_baseline is false, explicitly state that
+           no candidate model sufficiently outperformed the baseline.
+           Do not describe any model as the winner.
+        7. If feature importance is unavailable, state that it
+           could not be calculated.
+        8. Permutation importance indicates predictive dependence,
+           not causation.
+        9. Negative importance does not prove that a feature
+           is harmful.
+        10. Mention relevant warnings and model failures.
+        11. Do not overstate reliability or generalisation.
+        12. Do not claim that a small metric improvement is
+            statistically significant.
+        13. Do not interpret missing metrics as zero.
+
+        Organise the explanation into:
+        - Model performance
+        - Feature importance
+        - Warnings and limitations
+
+        Keep the response concise and easy to understand.
+        """
+
+        return explain_result(question, ml_summary)
+
+    except (KeyError, TypeError, AttributeError) as e:
+        return None, f"Invalid ML results supplied for explanation: {e}"
