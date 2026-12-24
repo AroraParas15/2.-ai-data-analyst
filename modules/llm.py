@@ -4,7 +4,7 @@ import json
 import difflib
 import pandas as pd
 import logging
-
+import streamlit as st
 
 from dotenv import load_dotenv
 from google import genai
@@ -149,18 +149,16 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-api_key = os.getenv("GEMINI_API_KEY")
-
-client = genai.Client(api_key=api_key) if api_key else None
-
 def get_gemini_client():
 
-    if client is None:
+    api_key = st.secrets.get("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY")
+
+    if not api_key:
         raise RuntimeError(
-            "GEMINI_API_KEY is missing from the .env file."
+            "GEMINI_API_KEY is missing from the environment or Streamlit secrets."
         )
 
-    return client
+    return genai.Client(api_key=api_key.strip())
 
 
 def get_api_error_message(error):
