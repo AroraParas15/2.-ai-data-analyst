@@ -1,7 +1,7 @@
 
 import streamlit as st
 import pandas as pd
-
+import hashlib
 from modules.data_loader import load_csv
 
 from modules.eda import (
@@ -41,14 +41,59 @@ from modules.ml_engine import (
     predict_new_data
 )
 
+from modules.report_builder import build_report_data
+from modules.report_renderer import render_html_report
+
+
 st.title("Ai Data Analyst")
 st.write("Upload your CSV file and ask questions about your data.")
 st.subheader("Upload your dataset in csv format")
 uploaded_file = st.file_uploader("Upload CSV", type=["csv"])
 
 
-
 if uploaded_file is not None:
+
+    # Identify the uploaded dataset
+    file_hash = hashlib.sha256(
+        uploaded_file.getvalue()
+    ).hexdigest()
+
+    previous_file_hash = st.session_state.get(
+        "current_file_hash"
+    )
+
+    # Reset previous dataset's analysis when a new file is uploaded
+    if previous_file_hash != file_hash:
+
+        keys_to_reset = [
+            "report_qa_history",
+            "analysis_result",
+            "analysis_figure",
+            "analysis_chart_data",
+            "analysis_explanation",
+            "analysis_history_index",
+            "analysis_question",
+            "analysis_operation",
+
+            "report_numerical_charts",
+            "report_categorical_charts",
+            "report_correlation_chart",
+
+            "ml_target_validation",
+            "ml_target_column",
+            "ml_feature_columns",
+            "ml_results",
+            "ml_explanation",
+            "ml_explanation_error",
+            "ml_training_requested",
+            "ml_latest_prediction"
+        ]
+
+        for key in keys_to_reset:
+            st.session_state.pop(key, None)
+
+        st.session_state["current_file_hash"] = file_hash
+
     df, error = load_csv(uploaded_file)
 
     if error:
@@ -129,6 +174,14 @@ if uploaded_file is not None:
 
             figures = plot_numerical_distributions(df, selected_cols)
 
+            st.session_state["report_numerical_charts"] = [
+                {
+                    "title": fig.layout.title.text or f"Numerical Distribution {i+1}",
+                    "figure": fig
+                }
+                for i, fig in enumerate(figures)
+            ]
+
             for i, fig in enumerate(figures):
                 st.plotly_chart(fig,use_container_width=True,key=f"numerical_distribution_{i}")
 
@@ -138,9 +191,15 @@ if uploaded_file is not None:
 
     # ---------------- CATEGORICAL DISTRIBUTIONS ----------------
 
+
+# ---------------- CATEGORICAL DISTRIBUTIONS ----------------
+
     st.subheader("Categorical Distributions")
 
     categorical_cols = get_categorical_columns(df)
+
+    # Reset stored charts on every rerun
+    st.session_state["report_categorical_charts"] = []
 
     if categorical_cols:
 
@@ -151,6 +210,7 @@ if uploaded_file is not None:
         )
 
         if selected_cols:
+
             top_n = st.selectbox(
                 "Number of categories to display",
                 options=[5, 10, 15, 20],
@@ -165,8 +225,16 @@ if uploaded_file is not None:
                     top_n
                 )
 
+                fig = plot_categorical_distribution(
+                    distribution_data,
+                    col
+                )
 
-                fig = plot_categorical_distribution(distribution_data, col)
+                # Store chart for report generation
+                st.session_state["report_categorical_charts"].append({
+                    "title": f"Distribution of {col}",
+                    "figure": fig
+                })
 
                 st.plotly_chart(
                     fig,
@@ -178,9 +246,13 @@ if uploaded_file is not None:
         st.info("No suitable categorical columns found in this dataset.")
 
 
+
     # ---------------- CORRELATION ANALYSIS ----------------
 
     st.subheader("Correlation Analysis")
+
+    # Reset stored correlation chart
+    st.session_state["report_correlation_chart"] = []
 
     show_correlation = st.checkbox("Show correlation heatmap")
 
@@ -189,8 +261,19 @@ if uploaded_file is not None:
         correlation_matrix = calculate_correlation(df)
 
         if correlation_matrix is not None:
+
             fig = plot_correlation_heatmap(correlation_matrix)
+
             if fig is not None:
+
+                # Store heatmap for report generation
+                st.session_state["report_correlation_chart"] = [
+                    {
+                        "title": "Correlation Heatmap",
+                        "figure": fig
+                    }
+                ]
+
                 st.plotly_chart(
                     fig,
                     use_container_width=True,
@@ -198,12 +281,10 @@ if uploaded_file is not None:
                 )
 
             else:
-                st.info("At least two numerical columns are required.")
+                st.info("Unable to generate correlation heatmap.")
 
         else:
             st.info("At least two numerical columns are required.")
-
-
 
 
 
@@ -311,7 +392,8 @@ if uploaded_file is not None:
                 "ml_feature_columns",
                 "ml_results",
                 "ml_explanation",
-                "ml_training_requested"
+                "ml_training_requested",
+                "ml_latest_prediction"
             ]:
                 st.session_state.pop(key, None)
 
@@ -323,7 +405,8 @@ if uploaded_file is not None:
                 "ml_feature_columns",
                 "ml_results",
                 "ml_explanation",
-                "ml_training_requested"
+                "ml_training_requested",
+                "ml_latest_prediction"
             ]:
                 st.session_state.pop(key, None)
 
@@ -377,7 +460,8 @@ if uploaded_file is not None:
                         "ml_feature_columns",
                         "ml_results",
                         "ml_explanation",
-                        "ml_training_requested"
+                        "ml_training_requested",
+                        "ml_latest_prediction"
                     ]:
                         st.session_state.pop(key, None)
 
@@ -387,6 +471,7 @@ if uploaded_file is not None:
 
                     st.session_state.pop("ml_results", None)
                     st.session_state.pop("ml_explanation", None)
+                    st.session_state.pop("ml_latest_prediction", None)
 
             if feature_result["excluded_features"]:
                 with st.expander("View excluded columns"):
@@ -415,6 +500,7 @@ if uploaded_file is not None:
 
         else:
             st.session_state["ml_results"] = ml_results
+            st.session_state.pop("ml_latest_prediction", None)
 
             # Generate explanation automatically
             with st.spinner("Generating AI insights..."):
@@ -659,6 +745,15 @@ if uploaded_file is not None:
 
                 else:
 
+                    # Save the latest successful prediction for the HTML report.
+                    st.session_state["ml_latest_prediction"] = {
+                        "input_values": input_data.copy(),
+                        "prediction": prediction_result.get("prediction"),
+                        "class_probabilities": prediction_result.get(
+                            "class_probabilities"
+                        )
+                    }
+
                     st.success("Prediction generated successfully.")
 
                     st.metric(
@@ -699,15 +794,18 @@ if uploaded_file is not None:
 
 
     
-# ---------------- AI DATA ANALYST ----------------
 
-   
-    
+    # ---------------- AI DATA ANALYST ----------------
+
+    # Initialise Q&A history
+    if "report_qa_history" not in st.session_state:
+        st.session_state["report_qa_history"] = []
 
     st.header("Ask Your Data")
     st.write("Explore your dataset using natural language.")
 
     with st.form("data_analysis_form"):
+
         user_question = st.text_input(
             "Ask a question about your dataset",
             placeholder="Example: Show the top 5 products by sales"
@@ -715,21 +813,24 @@ if uploaded_file is not None:
 
         submit_question = st.form_submit_button("Analyse")
 
+    # ---------------- EXECUTE NEW QUESTION ----------------
 
-    # Execute a new question
-
-    # Execute a new question
     if submit_question:
 
         if not user_question.strip():
+
             st.warning("Please enter a question.")
 
         else:
-            # Clear previous results and explanations
+
+            # Clear previous analysis
             st.session_state.pop("analysis_result", None)
             st.session_state.pop("analysis_figure", None)
             st.session_state.pop("analysis_chart_data", None)
             st.session_state.pop("analysis_explanation", None)
+            st.session_state.pop("analysis_history_index", None)
+
+            analysis_completed = False
 
             with st.spinner("Analysing your question..."):
 
@@ -741,18 +842,23 @@ if uploaded_file is not None:
                 )
 
                 if api_error:
+
                     st.error(api_error)
 
                 else:
+
                     is_valid, instruction, validation_error = (
                         validate_instruction(response, df)
                     )
 
                     if not is_valid:
+
                         st.error(validation_error)
 
                     else:
+
                         try:
+
                             operation = instruction["operation"]
 
                             st.session_state["analysis_question"] = user_question
@@ -768,43 +874,52 @@ if uploaded_file is not None:
                                 )
 
                                 if chart_error:
+
                                     st.error(chart_error)
 
                                 else:
+
                                     st.session_state["analysis_figure"] = fig
 
-                                    # Extract actual plotted data
                                     chart_data = get_chart_data(fig)
 
                                     st.session_state["analysis_chart_data"] = chart_data
 
-                                    # Automatically generate explanation
+                                    # Automatically generate chart explanation
                                     if chart_data is None or chart_data.empty:
+
                                         st.warning(
                                             "Chart generated, but data is unavailable for explanation."
                                         )
 
                                     else:
+
                                         payload, serialization_error = serialize_result(
                                             chart_data
                                         )
 
                                         if serialization_error:
+
                                             st.warning(serialization_error)
 
                                         else:
+
                                             explanation, explanation_error = explain_result(
                                                 user_question,
                                                 payload
                                             )
 
                                             if explanation_error:
+
                                                 st.warning(
                                                     f"Chart generated, but explanation failed: {explanation_error}"
                                                 )
 
                                             else:
+
                                                 st.session_state["analysis_explanation"] = explanation
+
+                                    analysis_completed = True
 
                             # ---------------- OTHER ANALYTICAL OPERATIONS ----------------
 
@@ -817,117 +932,307 @@ if uploaded_file is not None:
 
                                 st.session_state["analysis_result"] = result
 
+                                analysis_completed = True
+
                         except Exception:
+
                             st.error(
                                 "Unable to complete this analysis. "
                                 "Please try another question."
                             )
 
+            # ---------------- SAVE SUCCESSFUL ANALYSIS ----------------
+
+            if analysis_completed:
+
+                if "analysis_figure" in st.session_state:
+
+                    result_to_save = st.session_state.get(
+                        "analysis_chart_data"
+                    )
+
+                    if result_to_save is None or result_to_save.empty:
+
+                        payload = {
+                            "message": "Chart generated. Plotted data unavailable."
+                        }
+
+                        serialization_error = None
+
+                    else:
+
+                        payload, serialization_error = serialize_result(
+                            result_to_save
+                        )
+
+                else:
+
+                    result_to_save = st.session_state["analysis_result"]
+
+                    payload, serialization_error = serialize_result(
+                        result_to_save
+                    )
+
+                if serialization_error:
+
+                    st.warning(
+                        "Analysis completed, but it could not be added "
+                        "to report history."
+                    )
+
+                else:
+
+                    qa_entry = {
+                        "question": user_question,
+                        "result": payload,
+                        "explanation": st.session_state.get(
+                            "analysis_explanation"
+                        ),
+                        "operation": st.session_state["analysis_operation"],
+                          "instruction": instruction.copy()
+
+                    }
+
+                    st.session_state["report_qa_history"].append(
+                        qa_entry
+                    )
+
+                    st.session_state["analysis_history_index"] = (
+                        len(st.session_state["report_qa_history"]) - 1
+                    )
 
     # ---------------- DISPLAY STORED RESULTS ----------------
 
-        if (
-            "analysis_result" in st.session_state
-            or "analysis_figure" in st.session_state
-        ):
+    if (
+        "analysis_result" in st.session_state
+        or "analysis_figure" in st.session_state
+    ):
 
-            st.divider()
-            st.subheader("Analysis Result")
+        st.divider()
+        st.subheader("Analysis Result")
 
-            st.caption(
-                f"Question: {st.session_state['analysis_question']}"
+        st.caption(
+            f"Question: {st.session_state['analysis_question']}"
+        )
+
+        operation = st.session_state["analysis_operation"]
+
+        # ---------------- DISPLAY CHART ----------------
+
+        if "analysis_figure" in st.session_state:
+
+            st.plotly_chart(
+                st.session_state["analysis_figure"],
+                use_container_width=True
             )
 
-            operation = st.session_state["analysis_operation"]
+        # ---------------- DISPLAY NORMAL RESULTS ----------------
 
-            # ---------------- DISPLAY CHART ----------------
+        else:
 
-            if "analysis_figure" in st.session_state:
+            result = st.session_state["analysis_result"]
 
-                st.plotly_chart(
-                    st.session_state["analysis_figure"],
-                    use_container_width=True
-                )
+            if operation in ["filter", "sort"]:
 
-            # ---------------- DISPLAY NORMAL RESULTS ----------------
+                if result.empty:
 
-            else:
+                    st.info("No matching records found.")
 
-                result = st.session_state["analysis_result"]
+                else:
 
-                if operation in ["filter", "sort"]:
+                    metric_label = (
+                        "Matching Records"
+                        if operation == "filter"
+                        else "Records Displayed"
+                    )
 
-                    if result.empty:
-                        st.info("No matching records found.")
-
-                    else:
-                        metric_label = (
-                            "Matching Records"
-                            if operation == "filter"
-                            else "Records Displayed"
-                        )
-
-                        st.metric(metric_label, len(result))
-
-                        st.dataframe(
-                            result,
-                            use_container_width=True,
-                            hide_index=True
-                        )
-
-                elif isinstance(result, pd.Series):
-
-                    result_df = result.rename(
-                        "Result"
-                    ).reset_index()
+                    st.metric(metric_label, len(result))
 
                     st.dataframe(
-                        result_df,
+                        result,
                         use_container_width=True,
                         hide_index=True
                     )
 
-                else:
-                    st.metric("Result", result)
+            elif isinstance(result, pd.Series):
 
-                # Explain normal analytical results
-                if not (
-                    isinstance(result, pd.DataFrame) and result.empty
+                result_df = result.rename(
+                    "Result"
+                ).reset_index()
+
+                st.dataframe(
+                    result_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            else:
+
+                st.metric("Result", result)
+
+            # ---------------- EXPLAIN NORMAL RESULTS ----------------
+
+            if not (
+                isinstance(result, pd.DataFrame) and result.empty
+            ):
+
+                if st.button(
+                    "Explain this result",
+                    key="explain_result_button_normal"
                 ):
 
-                    if st.button(
-                        "Explain this result",
-                        key="explain_result_button"
-                    ):
+                    with st.spinner("Generating explanation..."):
 
-                        with st.spinner("Generating explanation..."):
+                        payload, serialization_error = serialize_result(
+                            result
+                        )
 
-                            payload, serialization_error = serialize_result(
-                                result
+                        if serialization_error:
+
+                            st.warning(serialization_error)
+
+                        else:
+
+                            explanation, explanation_error = explain_result(
+                                st.session_state["analysis_question"],
+                                payload
                             )
 
-                            if serialization_error:
-                                st.warning(serialization_error)
+                            if explanation_error:
+
+                                st.warning(explanation_error)
 
                             else:
-                                explanation, explanation_error = explain_result(
-                                    st.session_state["analysis_question"],
-                                    payload
+
+                                st.session_state["analysis_explanation"] = explanation
+
+                                # Update the corresponding history entry
+                                history_index = st.session_state.get(
+                                    "analysis_history_index"
                                 )
 
-                                if explanation_error:
-                                    st.warning(explanation_error)
+                                if history_index is not None:
 
-                                else:
-                                    st.session_state["analysis_explanation"] = explanation
+                                    st.session_state[
+                                        "report_qa_history"
+                                    ][history_index]["explanation"] = explanation
 
-            # ---------------- DISPLAY AI EXPLANATION ----------------
+        # ---------------- DISPLAY AI EXPLANATION ----------------
 
-            if "analysis_explanation" in st.session_state:
+        if "analysis_explanation" in st.session_state:
 
-                st.divider()
-                st.subheader("AI Insights")
+            st.divider()
+            st.subheader("AI Insights")
 
-                st.markdown(
-                    st.session_state["analysis_explanation"]
-                )
+            st.markdown(
+                st.session_state["analysis_explanation"]
+            )
+
+
+
+
+
+# ---------------- REPORT GENERATION ----------------
+
+if uploaded_file is not None:
+
+    st.header("Download Analysis Report")
+
+    # ---------------- EDA CHART SELECTION ----------------
+
+    available_charts = (
+        st.session_state.get("report_numerical_charts", [])
+        + st.session_state.get("report_categorical_charts", [])
+        + st.session_state.get("report_correlation_chart", [])
+    )
+
+    st.subheader("Select Charts for Your Report")
+
+    selected_charts = []
+
+    if available_charts:
+
+        for i, chart in enumerate(available_charts):
+
+            include_chart = st.checkbox(
+                chart["title"],
+                value=False,
+                key=f"report_chart_selection_{i}"
+            )
+
+            if include_chart:
+
+                selected_charts.append(chart)
+
+    else:
+
+        st.info(
+            "No EDA charts available. Generate some charts "
+            "in the EDA section first."
+        )
+
+    st.caption(
+        f"{len(selected_charts)} chart(s) selected."
+    )
+
+    # ---------------- Q&A SELECTION ----------------
+
+    qa_history = st.session_state.get(
+        "report_qa_history", []
+    )
+
+    selected_qa = []
+
+    if qa_history:
+
+        st.subheader("Select Questions and Answers")
+
+        st.caption(
+            "Choose the analyses you want to include in your report."
+        )
+
+        for i, entry in enumerate(qa_history):
+
+            question = entry["question"]
+
+            include_qa = st.checkbox(
+                question,
+                value=False,
+                key=f"report_qa_selection_{i}"
+            )
+
+            if include_qa:
+
+                selected_qa.append(entry)
+
+        st.caption(
+            f"{len(selected_qa)} question(s) selected."
+        )
+
+    # ---------------- GENERATE REPORT ----------------
+
+    if st.button("Generate HTML Report"):
+
+        with st.spinner("Generating your report..."):
+
+            report_data = build_report_data(
+                df=df,
+                anomalies=all_anomalies,
+                automated_insights=automated_insights,
+                ml_results=st.session_state.get("ml_results"),
+                selected_charts=selected_charts,
+                qa_history=selected_qa,
+                target_column=st.session_state.get("ml_target_column"),
+                latest_prediction=st.session_state.get("ml_latest_prediction")
+            )
+
+            report_data["dataset_overview"]["filename"] = uploaded_file.name
+
+            report_bytes = render_html_report(report_data)
+
+            st.download_button(
+                label="Download HTML Report",
+                data=report_bytes,
+                file_name="AI_Data_Analyst_Report.html",
+                mime="text/html"
+            )
