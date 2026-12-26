@@ -5,6 +5,7 @@ test_gemini.py
 app_old.py
 test.csv
 
+images
 
 # Python cache
 __pycache__/
